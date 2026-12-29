@@ -776,3 +776,30 @@ a {
     gap: 4px;
   }
 }
+
+/* SEARCH SUGGESTIONS */
+
+.suggestion-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 12px;
+}
+
+.suggestion-row button {
+  background: #191c18;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #c2c9b9;
+  border-radius: 20px;
+  padding: 8px 14px;
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.suggestion-row button:hover {
+  background: #263021;
+  border-color: #c5ea91;
+  color: #c5ea91;
+}

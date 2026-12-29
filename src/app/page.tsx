@@ -1,6 +1,7 @@
+
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 
 import {
   ArrowUpRight,
@@ -9,6 +10,7 @@ import {
   Heart,
   Headphones,
   Library,
+  LoaderCircle,
   Mic2,
   Moon,
   Music2,
@@ -16,79 +18,31 @@ import {
   Waves,
 } from "lucide-react";
 
+// --------------------------------------------------
+// TYPES
+// --------------------------------------------------
+
 type Track = {
   id: string;
   title: string;
   artist: string;
   album: string;
-  description: string;
-  coverClass: string;
-  coverMark: string;
-  tags: string[];
+  artworkUrl: string | null;
+  storeUrl: string | null;
+  genre: string | null;
+  releaseDate: string | null;
 };
 
-const tracks: Track[] = [
-  {
-    id: "1",
-    title: "Pink + White",
-    artist: "Frank Ocean",
-    album: "Blonde",
-    description: "Warm and atmospheric R&B",
-    coverClass: "cover-peach",
-    coverMark: "P+W",
-    tags: ["Dreamy", "Alternative R&B"],
-  },
-  {
-    id: "2",
-    title: "Japanese Denim",
-    artist: "Daniel Caesar",
-    album: "Freudian",
-    description: "Soulful and intimate",
-    coverClass: "cover-blue",
-    coverMark: "JD",
-    tags: ["Soulful", "Smooth"],
-  },
-  {
-    id: "3",
-    title: "Show Me How",
-    artist: "Men I Trust",
-    album: "Show Me How",
-    description: "Soft and nostalgic indie",
-    coverClass: "cover-olive",
-    coverMark: "SMH",
-    tags: ["Dream pop", "Laid-back"],
-  },
-  {
-    id: "4",
-    title: "Good Days",
-    artist: "SZA",
-    album: "SOS",
-    description: "Dreamy alternative R&B",
-    coverClass: "cover-lilac",
-    coverMark: "GD",
-    tags: ["Dreamy", "Soul"],
-  },
-  {
-    id: "5",
-    title: "Bags",
-    artist: "Clairo",
-    album: "Immunity",
-    description: "Indie pop with warm guitars",
-    coverClass: "cover-orange",
-    coverMark: "B",
-    tags: ["Indie", "Soft rock"],
-  },
-  {
-    id: "6",
-    title: "Tadow",
-    artist: "Masego, FKJ",
-    album: "Lady Lady",
-    description: "Groovy and jazz influenced",
-    coverClass: "cover-sand",
-    coverMark: "T",
-    tags: ["Jazz", "Groove"],
-  },
-];
+type SearchResponse = {
+  results?: Track[];
+  count?: number;
+  error?: string;
+  detail?: string;
+};
+
+// --------------------------------------------------
+// SIMILARITY MODES
+// --------------------------------------------------
 
 const modes = [
   {
@@ -117,40 +71,157 @@ const modes = [
   },
 ];
 
+const suggestions = [
+  "Frank Ocean",
+  "SZA",
+  "Men I Trust",
+  "Pink + White",
+];
+
+// --------------------------------------------------
+// MAIN COMPONENT
+// --------------------------------------------------
+
 export default function Home() {
   const [query, setQuery] = useState("");
+
+  const [results, setResults] = useState<Track[]>([]);
+
+  const [loading, setLoading] = useState(false);
+
+  const [error, setError] = useState<string | null>(null);
+
   const [activeMode, setActiveMode] = useState("sound");
-  const [selectedTrack, setSelectedTrack] = useState("1");
-  const [savedTracks, setSavedTracks] = useState<string[]>([]);
 
-  const filteredTracks = useMemo(() => {
-    const search = query.toLowerCase().trim();
+  const [selectedTrack, setSelectedTrack] =
+    useState<Track | null>(null);
 
-    if (!search) return tracks;
+  const [savedTracks, setSavedTracks] = useState<Track[]>([]);
 
-    return tracks.filter((track) =>
-      `${track.title} ${track.artist} ${track.album}`
-        .toLowerCase()
-        .includes(search)
-    );
+  // --------------------------------------------------
+  // MUSIC SEARCH
+  // --------------------------------------------------
+
+  useEffect(() => {
+    const term = query.trim();
+
+    if (term.length < 2) {
+      setResults([]);
+      setLoading(false);
+      setError(null);
+      return;
+    }
+
+    const controller = new AbortController();
+
+    const timeout = setTimeout(async () => {
+      setLoading(true);
+      setError(null);
+
+      try {
+        // Connect to Python FastAPI backend
+
+        const apiBaseUrl = (
+          process.env.NEXT_PUBLIC_API_URL ||
+          "http://127.0.0.1:8000"
+        ).replace(/\/+$/, "");
+
+        const searchUrl = new URL(
+          `${apiBaseUrl}/api/search`
+        );
+
+        searchUrl.searchParams.set("q", term);
+
+        const response = await fetch(
+          searchUrl.toString(),
+          {
+            signal: controller.signal,
+          }
+        );
+
+        const data: SearchResponse =
+          await response.json();
+
+        if (!response.ok) {
+          throw new Error(
+            data.detail ||
+            data.error ||
+            "Music search failed."
+          );
+        }
+
+        setResults(data.results ?? []);
+
+      } catch (err) {
+        if (controller.signal.aborted) return;
+
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Something went wrong."
+        );
+
+        setResults([]);
+
+      } finally {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      }
+    }, 500);
+
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+
   }, [query]);
 
-  const selected = tracks.find(
-    (track) => track.id === selectedTrack
-  );
+  // --------------------------------------------------
+  // SAVE / REMOVE TRACKS
+  // --------------------------------------------------
 
-  function toggleSaved(id: string) {
-    setSavedTracks((current) =>
-      current.includes(id)
-        ? current.filter((item) => item !== id)
-        : [...current, id]
+  function toggleSaved(track: Track) {
+    setSavedTracks((current) => {
+      const exists = current.some(
+        (item) => item.id === track.id
+      );
+
+      if (exists) {
+        return current.filter(
+          (item) => item.id !== track.id
+        );
+      }
+
+      return [...current, track];
+    });
+  }
+
+  // --------------------------------------------------
+  // CHECK TRACK SELECTION
+  // --------------------------------------------------
+
+  function isSaved(trackId: string) {
+    return savedTracks.some(
+      (track) => track.id === trackId
     );
   }
 
+  const hasQuery = query.trim().length >= 2;
+
+  // --------------------------------------------------
+  // UI
+  // --------------------------------------------------
+
   return (
     <main className="app-shell">
+
+      {/* SIDEBAR */}
+
       <aside className="sidebar">
+
         <a href="#home" className="brand">
+
           <span className="brand-icon">
             <AudioLines size={21} />
           </span>
@@ -158,11 +229,15 @@ export default function Home() {
           <span>
             sonic<span className="brand-light">match</span>
           </span>
+
         </a>
 
-        <div className="sidebar-label">YOUR SPACE</div>
+        <div className="sidebar-label">
+          YOUR SPACE
+        </div>
 
         <nav className="sidebar-nav">
+
           <a href="#home" className="nav-link active">
             <Compass size={18} />
             Discover
@@ -177,9 +252,11 @@ export default function Home() {
             <Library size={18} />
             Saved tracks
           </a>
+
         </nav>
 
         <div className="sidebar-bottom">
+
           <div className="sidebar-note-icon">
             <Music2 size={19} />
           </div>
@@ -191,15 +268,23 @@ export default function Home() {
           <p className="sidebar-note-text">
             Start with a song. See where it takes you.
           </p>
+
         </div>
 
         <div className="sidebar-footer">
           SONICMATCH · EARLY ACCESS
         </div>
+
       </aside>
 
+      {/* MAIN CONTENT */}
+
       <div className="main-panel">
+
+        {/* TOPBAR */}
+
         <header className="topbar">
+
           <span className="topbar-location">
             YOUR PERSONAL MUSIC EXPLORER
           </span>
@@ -208,10 +293,15 @@ export default function Home() {
             <span className="status-dot" />
             DISCOVERY MODE
           </div>
+
         </header>
 
         <div className="content" id="home">
+
+          {/* HERO SECTION */}
+
           <section className="hero">
+
             <div className="eyebrow">
               <span className="eyebrow-line" />
               MUSIC DISCOVERY, RECONSIDERED
@@ -225,11 +315,14 @@ export default function Home() {
 
             <p className="hero-description">
               Every great song leads somewhere.
-              Start with the one you are listening to
+              Start with the one you're listening to
               and discover music that belongs beside it.
             </p>
 
+            {/* SEARCH BAR */}
+
             <div className="search-box">
+
               <Search size={21} />
 
               <input
@@ -239,35 +332,69 @@ export default function Home() {
                 onChange={(event) =>
                   setQuery(event.target.value)
                 }
+                aria-label="Search songs and artists"
               />
 
-              <span className="search-shortcut">SEARCH</span>
+              {loading && (
+                <LoaderCircle
+                  size={18}
+                  className="loading-icon"
+                />
+              )}
+
             </div>
+
+            {/* SUGGESTIONS */}
 
             <div className="search-caption">
-              TRY SEARCHING FOR PINK + WHITE, FRANK OCEAN OR SZA
+              TRY SEARCHING FOR
             </div>
 
-            {selected && (
+            <div className="suggestion-row">
+
+              {suggestions.map((suggestion) => (
+                <button
+                  key={suggestion}
+                  onClick={() => setQuery(suggestion)}
+                >
+                  {suggestion}
+                </button>
+              ))}
+
+            </div>
+
+            {/* SELECTED TRACK */}
+
+            {selectedTrack && (
               <div className="selected-track">
+
                 <span className="selected-indicator" />
 
                 <span className="selected-label">
                   YOUR STARTING POINT
                 </span>
 
-                <strong>{selected.title}</strong>
+                <strong>
+                  {selectedTrack.title}
+                </strong>
 
                 <span className="selected-artist">
-                  by {selected.artist}
+                  by {selectedTrack.artist}
                 </span>
+
               </div>
             )}
+
           </section>
 
+          {/* SIMILARITY MODES */}
+
           <section className="mode-section">
+
             <div className="section-intro">
+
               <div>
+
                 <div className="eyebrow small-eyebrow">
                   CHOOSE YOUR DIRECTION
                 </div>
@@ -275,13 +402,19 @@ export default function Home() {
                 <h2>
                   What are you looking for?
                 </h2>
+
               </div>
 
-              <span className="step-label">01 / 02</span>
+              <span className="step-label">
+                01 / 02
+              </span>
+
             </div>
 
             <div className="mode-grid">
+
               {modes.map((mode) => {
+
                 const Icon = mode.Icon;
 
                 return (
@@ -292,210 +425,468 @@ export default function Home() {
                         ? "mode-active"
                         : ""
                     }`}
-                    onClick={() => setActiveMode(mode.id)}
+                    onClick={() =>
+                      setActiveMode(mode.id)
+                    }
                   >
+
                     <div className="mode-top">
+
                       <Icon size={20} />
 
                       {activeMode === mode.id && (
-                        <span className="mode-check">✓</span>
+                        <span className="mode-check">
+                          ✓
+                        </span>
                       )}
+
                     </div>
 
-                    <strong>{mode.label}</strong>
+                    <strong>
+                      {mode.label}
+                    </strong>
 
-                    <span>{mode.description}</span>
+                    <span>
+                      {mode.description}
+                    </span>
+
                   </button>
                 );
+
               })}
+
             </div>
+
+            <p className="mode-note">
+              Your similarity preferences will guide
+              the recommendation engine.
+            </p>
+
           </section>
 
-          <section className="discover-section" id="discover">
+          {/* DISCOVERY / SEARCH RESULTS */}
+
+          <section
+            className="discover-section"
+            id="discover"
+          >
+
             <div className="section-heading">
+
               <div>
+
                 <div className="eyebrow small-eyebrow">
                   THE DISCOVERY SHELF
                 </div>
 
                 <h2>
-                  {query
-                    ? "Search results"
-                    : "A few places to start."}
+                  {hasQuery
+                    ? `Results for "${query.trim()}"`
+                    : "Find your starting point."}
                 </h2>
+
               </div>
 
-              <span className="result-count">
-                {filteredTracks.length} TRACKS
-              </span>
+              {hasQuery && (
+                <span className="result-count">
+                  {results.length} TRACKS
+                </span>
+              )}
+
             </div>
 
-            <div className="track-grid">
-              {filteredTracks.map((track, index) => {
-                const isSaved = savedTracks.includes(track.id);
+            {/* INITIAL STATE */}
 
-                const isSelected =
-                  selectedTrack === track.id;
-
-                return (
-                  <article
-                    className={`track-card ${
-                      isSelected ? "track-selected" : ""
-                    }`}
-                    key={track.id}
-                  >
-                    <div className={`cover ${track.coverClass}`}>
-                      <div className="cover-top">
-                        <span>{track.album.toUpperCase()}</span>
-                        <span>SM / 0{index + 1}</span>
-                      </div>
-
-                      <div className="cover-mark">
-                        {track.coverMark}
-                      </div>
-
-                      <div className="cover-bottom">
-                        SONICMATCH
-                      </div>
-
-                      <button
-                        className={`save-button ${
-                          isSaved ? "saved" : ""
-                        }`}
-                        onClick={() => toggleSaved(track.id)}
-                        aria-label={
-                          isSaved
-                            ? "Remove from saved tracks"
-                            : "Save track"
-                        }
-                      >
-                        <Heart
-                          size={17}
-                          fill={isSaved ? "currentColor" : "none"}
-                        />
-                      </button>
-
-                      <button
-                        className="cover-arrow"
-                        onClick={() =>
-                          setSelectedTrack(track.id)
-                        }
-                        aria-label="Select as starting track"
-                      >
-                        <ArrowUpRight size={19} />
-                      </button>
-                    </div>
-
-                    <div className="track-details">
-                      <div className="track-title-row">
-                        <div>
-                          <h3>{track.title}</h3>
-                          <p>{track.artist}</p>
-                        </div>
-
-                        {isSelected && (
-                          <span className="selected-tag">
-                            SELECTED
-                          </span>
-                        )}
-                      </div>
-
-                      <p className="track-description">
-                        {track.description}
-                      </p>
-
-                      <div className="track-tags">
-                        {track.tags.map((tag) => (
-                          <span key={tag}>{tag}</span>
-                        ))}
-                      </div>
-
-                      <button
-                        className="reference-button"
-                        onClick={() =>
-                          setSelectedTrack(track.id)
-                        }
-                      >
-                        {isSelected
-                          ? "Starting track selected"
-                          : "Use as starting track"}
-
-                        <ArrowUpRight size={15} />
-                      </button>
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-
-            {filteredTracks.length === 0 && (
+            {!hasQuery && (
               <div className="empty-state">
-                <Search size={30} />
 
-                <h3>No matching sample tracks</h3>
+                <Music2 size={30} />
+
+                <h3>
+                  Every discovery starts somewhere.
+                </h3>
 
                 <p>
-                  This is the initial demo catalogue.
-                  We will connect real music search in the next stage.
+                  Search for a song or artist above
+                  to explore the music catalogue.
                 </p>
 
-                <button onClick={() => setQuery("")}>
-                  Clear search
-                </button>
               </div>
             )}
 
-            <p className="demo-note">
-              PREVIEW CATALOGUE · SAMPLE TRACK INFORMATION ·
-              RECOMMENDATIONS NOT YET CONNECTED
-            </p>
-          </section>
+            {/* SHORT SEARCH QUERY */}
 
-          {savedTracks.length > 0 && (
-            <section className="saved-section" id="saved">
-              <div className="section-heading">
-                <div>
-                  <div className="eyebrow small-eyebrow">
-                    YOUR COLLECTION
-                  </div>
+            {query.trim().length === 1 && (
+              <div className="empty-state">
+                <Search size={28} />
 
-                  <h2>Saved for later.</h2>
+                <h3>
+                  Keep typing.
+                </h3>
+
+                <p>
+                  Enter at least two characters
+                  to search the music catalogue.
+                </p>
+              </div>
+            )}
+
+            {/* LOADING STATE */}
+
+            {hasQuery && loading && (
+              <div className="search-state">
+
+                <LoaderCircle
+                  size={27}
+                  className="loading-icon"
+                />
+
+                <p>
+                  Finding your music...
+                </p>
+
+              </div>
+            )}
+
+            {/* ERROR STATE */}
+
+            {hasQuery && !loading && error && (
+              <div className="empty-state">
+
+                <Search size={28} />
+
+                <h3>
+                  We couldn't load your results.
+                </h3>
+
+                <p>{error}</p>
+
+                <button onClick={() => setQuery("")}>
+                  Try another search
+                </button>
+
+              </div>
+            )}
+
+            {/* NO RESULTS */}
+
+            {hasQuery &&
+              !loading &&
+              !error &&
+              results.length === 0 && (
+                <div className="empty-state">
+
+                  <Search size={28} />
+
+                  <h3>
+                    No songs found.
+                  </h3>
+
+                  <p>
+                    Try another song title
+                    or artist name.
+                  </p>
+
+                </div>
+              )}
+
+            {/* ACTUAL SEARCH RESULTS */}
+
+            {hasQuery &&
+              !loading &&
+              !error &&
+              results.length > 0 && (
+
+                <div className="track-grid">
+
+                  {results.map((track) => {
+
+                    const saved = isSaved(track.id);
+
+                    const selected =
+                      selectedTrack?.id === track.id;
+
+                    return (
+
+                      <article
+                        className={`track-card ${
+                          selected ? "track-selected" : ""
+                        }`}
+                        key={track.id}
+                      >
+
+                        {/* ALBUM ARTWORK */}
+
+                        <div className="cover artwork-cover">
+
+                          {track.artworkUrl ? (
+                            <img
+                              className="artwork-image"
+                              src={track.artworkUrl}
+                              alt={`Album artwork for ${track.album}`}
+                            />
+                          ) : (
+
+                            <div className="artwork-fallback">
+                              {track.title.charAt(0)}
+                            </div>
+
+                          )}
+
+                          <div className="cover-shade" />
+
+                          <div className="cover-top">
+
+                            <span>
+                              {track.album.toUpperCase()}
+                            </span>
+
+                            <span>
+                              {track.releaseDate
+                                ? track.releaseDate.slice(0, 4)
+                                : "SONG"}
+                            </span>
+
+                          </div>
+
+                          <div className="cover-bottom">
+                            SONICMATCH
+                          </div>
+
+                          {/* SAVE TRACK */}
+
+                          <button
+                            className={`save-button ${
+                              saved ? "saved" : ""
+                            }`}
+                            onClick={() =>
+                              toggleSaved(track)
+                            }
+                            aria-label={
+                              saved
+                                ? "Remove saved track"
+                                : "Save track"
+                            }
+                          >
+
+                            <Heart
+                              size={17}
+                              fill={
+                                saved
+                                  ? "currentColor"
+                                  : "none"
+                              }
+                            />
+
+                          </button>
+
+                          {/* OPEN TRACK */}
+
+                          {track.storeUrl && (
+                            <a
+                              className="cover-arrow"
+                              href={track.storeUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              aria-label="Open track in Apple Music or iTunes"
+                            >
+                              <ArrowUpRight size={19} />
+                            </a>
+                          )}
+
+                        </div>
+
+                        {/* TRACK INFORMATION */}
+
+                        <div className="track-details">
+
+                          <div className="track-title-row">
+
+                            <div>
+
+                              <h3>
+                                {track.title}
+                              </h3>
+
+                              <p>
+                                {track.artist}
+                              </p>
+
+                            </div>
+
+                            {selected && (
+                              <span className="selected-tag">
+                                SELECTED
+                              </span>
+                            )}
+
+                          </div>
+
+                          <p className="track-description">
+                            {track.album}
+                          </p>
+
+                          <div className="track-tags">
+
+                            <span>
+                              {track.genre || "Music"}
+                            </span>
+
+                            <span>
+                              Apple Music catalogue
+                            </span>
+
+                          </div>
+
+                          <div className="track-actions">
+
+                            <button
+                              className="reference-button"
+                              onClick={() =>
+                                setSelectedTrack(track)
+                              }
+                            >
+
+                              {selected
+                                ? "Starting track selected"
+                                : "Use as starting track"}
+
+                              <ArrowUpRight size={15} />
+
+                            </button>
+
+                            {track.storeUrl && (
+                              <a
+                                href={track.storeUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="store-link"
+                              >
+                                Open in Apple Music / iTunes
+                              </a>
+                            )}
+
+                          </div>
+
+                        </div>
+
+                      </article>
+
+                    );
+
+                  })}
+
                 </div>
 
-                <span className="result-count">
-                  {savedTracks.length} SAVED
-                </span>
+              )}
+
+          </section>
+
+          {/* SAVED TRACKS */}
+
+          <section
+            className="saved-section"
+            id="saved"
+          >
+
+            <div className="section-heading">
+
+              <div>
+
+                <div className="eyebrow small-eyebrow">
+                  YOUR COLLECTION
+                </div>
+
+                <h2>
+                  Saved for later.
+                </h2>
+
               </div>
+
+              <span className="result-count">
+                {savedTracks.length} SAVED
+              </span>
+
+            </div>
+
+            {savedTracks.length === 0 ? (
+
+              <div className="empty-state saved-empty">
+
+                <Heart size={25} />
+
+                <h3>
+                  Your collection starts here.
+                </h3>
+
+                <p>
+                  Save songs you discover
+                  and they'll appear here.
+                </p>
+
+              </div>
+
+            ) : (
 
               <div className="saved-list">
-                {tracks
-                  .filter((track) =>
-                    savedTracks.includes(track.id)
-                  )
-                  .map((track) => (
-                    <div className="saved-row" key={track.id}>
-                      <div>
-                        <strong>{track.title}</strong>
-                        <span>{track.artist}</span>
-                      </div>
 
-                      <button
-                        onClick={() => toggleSaved(track.id)}
-                      >
-                        <Heart size={16} fill="currentColor" />
-                      </button>
+                {savedTracks.map((track) => (
+
+                  <div
+                    className="saved-row"
+                    key={track.id}
+                  >
+
+                    <div>
+
+                      <strong>
+                        {track.title}
+                      </strong>
+
+                      <span>
+                        {track.artist}
+                      </span>
+
                     </div>
-                  ))}
+
+                    <button
+                      onClick={() => toggleSaved(track)}
+                      aria-label="Remove saved track"
+                    >
+
+                      <Heart
+                        size={16}
+                        fill="currentColor"
+                      />
+
+                    </button>
+
+                  </div>
+
+                ))}
+
               </div>
-            </section>
-          )}
+
+            )}
+
+          </section>
+
+          {/* FOOTER */}
 
           <footer className="page-footer">
+
             <span>SONICMATCH</span>
-            <span>MADE FOR THE LOVE OF MUSIC.</span>
+
+            <span>
+              MADE FOR THE LOVE OF MUSIC.
+            </span>
+
           </footer>
+
         </div>
+
       </div>
+
     </main>
   );
 }
